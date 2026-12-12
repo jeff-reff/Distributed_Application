@@ -1,0 +1,65 @@
+@startuml
+'https://plantuml.com/class-diagram
+
+    class GatewayServer {
+        -facade: AdvisoryGatewayFacade
+        +start(port: int)
+    }
+    class AdvisoryGatewayFacade {
+        -weatherProvider: WeatherProvider
+        -fxRateProvider: FxRateProvider
+        +getTravelAdvisory(city, lat, lon, currency) String
+        +publishAlertToRabbitMq(alertJson) boolean
+    }
+    class WeatherProvider {
+        <<interface>>
+        +fetchWeather(lat, lon) WeatherReading
+    }
+    class OpenMeteoAdapter
+    class FxRateProvider {
+        <<interface>>
+        +fetchRate(from, to) double
+    }
+    class FrankfurterFxAdapter
+    class HttpClientProvider {
+        -instance: HttpClient$
+        +getInstance()$ HttpClient
+    }
+    class AdvisoryWorkerServer {
+        -scoringStrategy: RiskScoringStrategy
+    }
+    class RiskScoringStrategy {
+        <<interface>>
+        +evaluate(city, tempC, windKmh, fxRate) String
+    }
+    class TravelAdvisoryBuilder {
+        +city(c) TravelAdvisoryBuilder
+        +riskScore(s) TravelAdvisoryBuilder
+        +toJson() String
+    }
+    class NotificationWorker {
+        -subject: AlertSubject
+        +pollOnce() int
+    }
+    class AlertSubject {
+        +addObserver(o: AlertObserver)
+        +publish(rawPayload: String)
+    }
+    class NotificationChannelFactory {
+        +createChannel(payload: String)$ NotificationChannel
+    }
+
+
+    GatewayServer --> AdvisoryGatewayFacade
+    AdvisoryGatewayFacade --> WeatherProvider
+    AdvisoryGatewayFacade --> FxRateProvider
+    WeatherProvider <|.. OpenMeteoAdapter
+    FxRateProvider <|.. FrankfurterFxAdapter
+    OpenMeteoAdapter --> HttpClientProvider
+    FrankfurterFxAdapter --> HttpClientProvider
+    AdvisoryWorkerServer --> RiskScoringStrategy
+    RiskScoringStrategy --> TravelAdvisoryBuilder
+    NotificationWorker --> AlertSubject
+    AlertSubject --> NotificationChannelFactory
+
+@enduml
