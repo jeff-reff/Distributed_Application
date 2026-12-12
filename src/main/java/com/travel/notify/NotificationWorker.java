@@ -1,32 +1,32 @@
 package com.travel.notify;
 
+import com.travel.observer.AlertSubject;
+import com.travel.singleton.HttpClientProvider;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Base64;
-import java.util.List;
 
 public class NotificationWorker {
-    private final String rabbitMqApiBaseUrl;
+    private final String rabbitApiBaseUrl;
     private final String authHeader;
-    public final List<String> processedAlerts = new ArrayList<>();
+    private final AlertSubject subject;
 
-    public NotificationWorker(String rabbitMqApiBaseUrl, String user, String pass) {
-        this.rabbitMqApiBaseUrl = rabbitMqApiBaseUrl;
-        String raw = user + ":" + pass;
-        this.authHeader = "Basic " + Base64.getEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
+    public NotificationWorker(String rabbitApiBaseUrl, String user, String pass, AlertSubject subject) {
+        this.rabbitApiBaseUrl = rabbitApiBaseUrl;
+        this.authHeader = "Basic " + Base64.getEncoder().encodeToString((user + ":" + pass).getBytes(StandardCharsets.UTF_8));
+        this.subject = subject;
     }
 
     public static void main(String[] args) throws InterruptedException {
-        String rabbitUrl = System.getenv().getOrDefault("RABBITMQ_API_URL", "http://localhost:15672/api");
-        String user = System.getenv().getOrDefault("RABBITMQ_USER", "guest");
-        String pass = System.getenv().getOrDefault("RABBITMQ_PASS", "guest");
-
-        NotificationWorker worker = new NotificationWorker(rabbitUrl, user, pass);
-        System.out.println("Notification Worker polling RabbitMQ queue 'travel.alerts'...");
+        AlertSubject subject = new AlertSubject();
+        subject.addObserver(new AlertSubject.ChannelDispatchObserver());
+        NotificationWorker worker = new NotificationWorker(
+                System.getenv().getOrDefault("RABBITMQ_API_URL", "http://localhost:15672/api"),
+                System.getenv().getOrDefault("RABBITMQ_USER", "guest"),
+                System.getenv().getOrDefault("RABBITMQ_PASS", "guest"),
+                subject);
         while (true) {
             worker.pollOnce();
             Thread.sleep(2000);
@@ -36,11 +36,10 @@ public class NotificationWorker {
     public int pollOnce() {
         int count = 0;
         try {
-            HttpClient client = HttpClient.newHttpClient();
             String body = "{\"count\":5,\"ackmode\":\"ack_requeue_false\",\"encoding\":\"auto\"}";
-            HttpResponse<String> resp = client.send(
+            HttpResponse<String> resp = HttpClientProvider.getInstance().send(
                     HttpRequest.newBuilder()
-                            .uri(URI.create(rabbitMqApiBaseUrl + "/queues/%2F/travel.alerts/get"))
+                            .uri(URI.create(rabbitApiBaseUrl + "/queues/%2F/travel.alerts/get"))
                             .header("Content-Type", "application/json")
                             .header("Authorization", authHeader)
                             .POST(HttpRequest.BodyPublishers.ofString(body))
@@ -55,40 +54,22 @@ public class NotificationWorker {
                     int end = findClosingQuote(respBody, start);
                     if (end > start) {
                         String payload = respBody.substring(start, end).replace("\\\"", "\"");
-                        dispatchAlert(payload);
+                        subject.publish(payload);
                         count++;
                         idx = respBody.indexOf("\"payload\":\"", end + 1);
-                    } else {
-                        break;
-                    }
+                    } else break;
                 }
             }
         } catch (Exception e) {
-            System.err.println("Error polling RabbitMQ: " + e.getMessage());
+            System.err.println("RabbitMQ poll error: " + e.getMessage());
         }
         return count;
     }
 
     private static int findClosingQuote(String s, int start) {
         for (int i = start; i < s.length(); i++) {
-            if (s.charAt(i) == '"' && (i == 0 || s.charAt(i - 1) != '\\')) {
-                return i;
-            }
+            if (s.charAt(i) == '"' && (i == 0 || s.charAt(i - 1) != '\\')) return i;
         }
         return -1;
-    }
-
-    // Hardcoded if/else channel routing (no Observer/Strategy/Factory)
-    public void dispatchAlert(String payload) {
-        String formatted;
-        if (payload.contains("SMS")) {
-            formatted = "[SMS ALERT] " + payload;
-        } else if (payload.contains("PUSH")) {
-            formatted = "[PUSH ALERT] " + payload;
-        } else {
-            formatted = "[EMAIL ALERT] " + payload;
-        }
-        processedAlerts.add(formatted);
-        System.out.println(formatted);
     }
 }
